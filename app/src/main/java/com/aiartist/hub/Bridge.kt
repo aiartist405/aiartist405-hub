@@ -193,6 +193,20 @@ class Bridge(private val act: MainActivity) {
     }
 
     @JavascriptInterface
+    fun healthScan(id: String) {
+        act.pool.execute {
+            val r = try { Health.scan(act) } catch (e: Exception) { JSONObject().put("error", e.message ?: "Scan failed").toString() }
+            act.callback(id, r)
+        }
+    }
+
+    @JavascriptInterface
+    fun openScanner(which: String) { act.main.post { Health.openScanner(act, which) } }
+
+    @JavascriptInterface
+    fun clearWebCache() { act.main.post { try { act.web.clearCache(true) } catch (_: Exception) {} } }
+
+    @JavascriptInterface
     fun keepAwake(on: Boolean) = act.keepAwake(on)
 
     @JavascriptInterface

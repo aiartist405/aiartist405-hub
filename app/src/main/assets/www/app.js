@@ -51,7 +51,9 @@ function makeMockNative() {
         .then(async (r) => fire(id, { status: r.status, body: await r.text() }))
         .catch((e) => fire(id, { status: 0, body: '', error: String(e) }));
     },
-    keepAwake: () => {}, mediaState: () => {}, pick: (id) => fire(id, { cancelled: true }), controllers: () => '[]',
+    keepAwake: () => {}, mediaState: () => {}, openScanner: () => {}, clearWebCache: () => {},
+    healthScan: (id) => fire(id, { uptimeHours: 130, patch: '2019-06-01', android: '8.0.0', userApps: 74, bootApps: 31, huaweiManager: true, apps: [{ pkg: 'com.cleaner.super', label: 'Super Cleaner', outside: true, accessibility: true }, { pkg: 'com.free.vpn', label: 'Free VPN', outside: true }, { pkg: 'com.aiartist.hub', label: 'Hub', outside: true }] }),
+    pick: (id) => fire(id, { cancelled: true }), controllers: () => '[]',
     openGame: (url) => window.open(url, '_blank'), toast: (m) => toast(m), version: () => 'browser',
   };
 }
@@ -134,14 +136,41 @@ function go(page, push = true) {
 function render() {
   renderRail();
   const fn = VIEWS[state.page] || VIEWS.home;
-  $('#view').innerHTML = `<div class="fade-in" style="height:100%">${fn()}</div>`;
+  $('#view').innerHTML = `<div class="page-in" style="height:100%">${fn()}</div>`;
   (AFTER[state.page] || (() => {}))();
   placePlayer();
+}
+let bakedFor = '';
+function bakeGlass(src) {
+  // Live backdrop blur is heavy on the M5's GPU. Blur the wallpaper once and paint panels with that copy instead.
+  if (bakedFor === src) return;
+  bakedFor = src;
+  const img = new Image();
+  img.onload = () => {
+    try {
+      const W = 1280, H = 800, c = document.createElement('canvas'); c.width = W / 2; c.height = H / 2;
+      const x = c.getContext('2d');
+      const k = Math.max(W / img.width, H / img.height);
+      const dw = img.width * k / 2, dh = img.height * k / 2;
+      x.filter = 'blur(15px)';
+      x.drawImage(img, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
+      x.filter = 'none';
+      c.toBlob((b) => {
+        if (!b || bakedFor !== src) return;
+        const url = URL.createObjectURL(b);
+        document.documentElement.style.setProperty('--baked', `url(${url})`);
+        document.body.classList.add('baked');
+      }, 'image/jpeg', 0.85);
+    } catch (e) { document.body.classList.remove('baked'); }
+  };
+  img.onerror = () => document.body.classList.remove('baked');
+  img.src = src;
 }
 function applyLook() {
   const bg = C('bg', 'sofa');
   const src = bg === 'own' && C('bgOwn', '') ? C('bgOwn', '') : (BGS[bg] || BGS.sofa).src;
   const img = $('#bg'); if (img.getAttribute('src') !== src) img.src = src;
+  bakeGlass(src);
   document.body.classList.toggle('lite', C('glass', 'full') === 'lite');
 }
 function tickClock() {
@@ -195,6 +224,7 @@ async function boost() {
   if (boosting) return;
   boosting = true;
   $$('[data-act="boost"]').forEach((b) => { b.innerHTML = '<span class="spin"></span> Boosting…'; });
+  try { if (N.clearWebCache) N.clearWebCache(); } catch (e) {}
   const r = await call('boost');
   boosting = false;
   S.set('lastBoost', { at: Date.now(), freed: r.freedMB || 0 });
@@ -202,6 +232,61 @@ async function boost() {
   $$('[data-act="boost"]').forEach((b) => { b.innerHTML = ic('bolt', 17) + ' Boosted'; });
   updateStats();
   setTimeout(() => $$('[data-act="boost"]').forEach((b) => { b.innerHTML = ic('bolt', 17) + ' Boost now'; }), 4000);
+}
+
+
+// ---------------------------------------------------------------- health check
+const D = { scan: S.get('lastScan', null), busy: false };
+const TRUSTED_PKGS = /^(com\.aiartist\.|com\.fogtone\.|org\.schabi\.newpipe|org\.fdroid\.)/;
+function healthChecks() {
+  const sc = D.scan, st = lastStats || readStats();
+  if (!sc || !st) return [];
+  const out = [];
+  const freePct = st.storageFree / st.storageTotal * 100;
+  out.push(freePct < 10 ? { lv: 'bad', t: `Storage almost full – ${gb(st.storageFree)} free (${Math.round(freePct)}%)`, d: 'This is the most common reason an Android tablet slows down and freezes. Aim for at least 20% free: delete old videos and downloads, and clear big apps\u2019 caches.', a: ['storage', 'Free up space'] }
+    : freePct < 20 ? { lv: 'warn', t: `Storage getting full – ${Math.round(freePct)}% free`, d: 'Android slows down below about 20% free space.', a: ['storage', 'Free up space'] }
+    : { lv: 'good', t: `Storage OK – ${gb(st.storageFree)} free` });
+  const memPct = st.memAvail / st.memTotal * 100;
+  out.push(memPct < 15 ? { lv: 'warn', t: `Memory is tight – ${gb(st.memAvail)} free`, d: 'Too many apps are running. Boost helps briefly; uninstalling apps that start by themselves helps for good.', a: ['boost', 'Boost now'] }
+    : { lv: 'good', t: `Memory OK – ${gb(st.memAvail)} free` });
+  const days = sc.uptimeHours / 24;
+  out.push(days > 3 ? { lv: 'warn', t: `Not restarted for ${Math.floor(days)} days`, d: 'Restarting clears memory leaks and stuck background tasks. Do it every few days.' }
+    : { lv: 'good', t: `Restarted recently (${sc.uptimeHours < 24 ? Math.round(sc.uptimeHours) + ' hours' : Math.floor(days) + ' days'} ago)` });
+  if (st.tempC >= 40) out.push({ lv: 'bad', t: `Running hot – ${st.tempC.toFixed(0)}°C`, d: 'Heat makes the tablet slow itself down. Take it off soft surfaces and out of its case while charging.' });
+  else out.push({ lv: 'good', t: `Temperature OK – ${st.tempC.toFixed(0)}°C` });
+  if (st.health && st.health !== 'Good' && st.health !== 'Unknown') out.push({ lv: 'warn', t: `Battery health: ${st.health}`, d: 'A worn battery can cause sudden slowdowns and shut-offs.' });
+  const isTrusted = (a) => TRUSTED_PKGS.test(a.pkg);
+  const nonSys = (a) => !a.system && !isTrusted(a);
+  const acc = sc.apps.filter((a) => a.accessibility && nonSys(a));
+  out.push(acc.length ? { lv: 'bad', t: `${acc.length} app${acc.length > 1 ? 's' : ''} can read and control your screen`, d: 'Accessibility access is what most Android malware asks for. Unless you knowingly turned this on, switch it off.', apps: acc, a: ['scanner:accessibility', 'Accessibility settings'] }
+    : { lv: 'good', t: 'No apps are controlling your screen' });
+  const adm = sc.apps.filter((a) => a.admin && nonSys(a));
+  if (adm.length) out.push({ lv: 'bad', t: `${adm.length} app${adm.length > 1 ? 's have' : ' has'} device admin rights`, d: 'Device admin apps can lock the tablet and are hard to remove. Remove the rights for anything you don\u2019t recognise.', apps: adm, a: ['scanner:admins', 'Device admin settings'] });
+  const lis = sc.apps.filter((a) => a.notifications && nonSys(a));
+  if (lis.length) out.push({ lv: 'warn', t: `${lis.length} app${lis.length > 1 ? 's read' : ' reads'} your notifications`, d: 'Fine for things like smartwatches. Otherwise, switch it off.', apps: lis, a: ['scanner:notifications', 'Notification access'] });
+  const kb = sc.apps.find((a) => a.keyboard && nonSys(a));
+  if (kb) out.push({ lv: 'warn', t: `Third-party keyboard: ${kb.label}`, d: 'Keyboards see everything you type, passwords included. Only keep one you trust.', apps: [kb], a: ['scanner:keyboard', 'Keyboard settings'] });
+  const outside = sc.apps.filter((a) => a.outside && !isTrusted(a));
+  out.push(outside.length ? { lv: 'warn', t: `${outside.length} app${outside.length > 1 ? 's' : ''} installed from outside the app stores`, d: 'Not always bad, but these are where problems usually come from. Remove any you don\u2019t recognise or no longer use.', apps: outside }
+    : { lv: 'good', t: 'All apps came from the Play Store, Huawei AppGallery, F-Droid or Hub' });
+  out.push(sc.bootApps > 25 ? { lv: 'warn', t: `${sc.bootApps} apps start when the tablet turns on`, d: 'Each one uses memory in the background. In Huawei\u2019s Battery → App launch, set apps you rarely use to manual and switch off auto-launch.', a: ['battery', 'App launch settings'] }
+    : { lv: 'info', t: `${sc.userApps} apps installed, ${sc.bootApps} can start by themselves` });
+  const patchYear = parseInt((sc.patch || '').slice(0, 4), 10);
+  if (patchYear && new Date().getFullYear() - patchYear >= 2) out.push({ lv: 'info', t: `Last security update: ${sc.patch}`, d: 'Huawei no longer sends updates for this tablet, so stick to well-known apps and avoid installing files from websites.' });
+  return out;
+}
+function healthScore(list) {
+  let s = 100; list.forEach((c) => { s -= c.lv === 'bad' ? 22 : c.lv === 'warn' ? 9 : 0; }); return Math.max(5, s);
+}
+async function runHealth() {
+  if (D.busy) return;
+  if (!N.healthScan) { toast('Update Hub to use the health check'); return; }
+  D.busy = true; render();
+  const r = await call('healthScan');
+  D.busy = false;
+  if (r.error) { toast('Scan failed: ' + r.error); render(); return; }
+  r.at = Date.now(); D.scan = r; S.set('lastScan', r);
+  render();
 }
 
 // ---------------------------------------------------------------- recipes (TheMealDB + Claude)
@@ -395,9 +480,9 @@ function playTrack(i) {
     if (!M.player) {
       M.player = new YT.Player('ytHost', {
         videoId: t.id, width: '100%', height: '100%',
-        playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1, origin: location.origin },
+        playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1, cc_load_policy: 0, iv_load_policy: 3, origin: location.origin },
         events: {
-          onReady: (e) => { M.ready = true; e.target.playVideo(); placePlayer(); },
+          onReady: (e) => { M.ready = true; try { e.target.unloadModule('captions'); e.target.unloadModule('cc'); } catch (x) {} e.target.playVideo(); placePlayer(); },
           onStateChange: (e) => {
             M.playing = e.data === 1;
             if (e.data === 1 || e.data === 2) nativeMedia();
@@ -459,6 +544,10 @@ function ytIdFrom(s) {
 }
 const thumbOf = (t) => t.thumb || `https://i.ytimg.com/vi/${t.id}/mqdefault.jpg`;
 function placePlayer() {
+  placePlayerNow();
+  clearTimeout(placePlayer._t); placePlayer._t = setTimeout(placePlayerNow, 350);
+}
+function placePlayerNow() {
   const dock = $('#ytDock');
   const free = !$('#overlay').classList.contains('show');
   let box = null, interactive = false;
@@ -468,7 +557,8 @@ function placePlayer() {
   }
   if (box) {
     const r = box.getBoundingClientRect();
-    Object.assign(dock.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', borderRadius: interactive ? '22px' : '18px' });
+    const px = (v) => Math.round(v) + 'px';
+    Object.assign(dock.style, { left: px(r.left), top: px(r.top), width: px(r.width), height: px(r.height), borderRadius: interactive ? '22px' : '18px' });
     dock.classList.toggle('show', interactive);
   } else {
     // Off screen but still playing, so music carries on from any page.
@@ -891,27 +981,38 @@ VIEWS.hustle = () => {
 VIEWS.device = () => {
   const s = readStats();
   const lb = S.get('lastBoost', null);
+  const checks = healthChecks();
+  const score = checks.length ? healthScore(checks) : null;
+  const order = { bad: 0, warn: 1, info: 2, good: 3 };
+  checks.sort((x, y) => order[x.lv] - order[y.lv]);
+  const scoreTxt = score == null ? '' : score >= 85 ? 'Looking healthy' : score >= 60 ? 'A few things to sort' : 'Needs attention';
   return `<div class="page">
   <div class="page-h"><h2>Device</h2><span class="chip">${esc(s ? `${s.model} · Android ${s.android}` : 'MediaPad M5')}</span></div>
-  <div class="grid" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:start">
-    <div class="card" style="gap:16px">${statsHTML(s)}
-      ${s ? `<div class="row small" style="justify-content:space-between"><span class="muted">Battery temperature</span><span data-stat="temp">${s.tempC.toFixed(1)}°C</span></div>
-      <div class="row small" style="justify-content:space-between"><span class="muted">Battery health</span><span>${esc(s.health)}</span></div>` : ''}
-      <button class="btn wide" style="height:56px;border-radius:18px;font-size:16px" data-act="boost">${ic('bolt', 18)} Boost now</button>
-      <span class="small muted">${lb ? `Last boost: ${new Date(lb.at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}${lb.freed ? ` · freed ${lb.freed} MB` : ''}` : 'Boost closes apps running in the background and clears the Hub’s temporary files.'}</span>
+  <div class="grid" style="grid-template-columns:360px minmax(0,1fr);align-items:start">
+    <div class="stack" style="gap:16px">
+      <div class="card" style="gap:14px">${statsHTML(s)}
+        ${s ? `<div class="row small" style="justify-content:space-between"><span class="muted">Battery temperature</span><span data-stat="temp">${s.tempC.toFixed(1)}°C</span></div>` : ''}
+        <button class="btn wide" style="height:52px;border-radius:18px;font-size:16px" data-act="boost">${ic('bolt', 18)} Boost now</button>
+        <span class="tiny muted">${lb ? `Last boost ${new Date(lb.at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}${lb.freed ? ` · freed ${lb.freed} MB` : ''}. ` : ''}Boost closes background apps. It can\u2019t fix a full storage or apps that restart themselves.</span>
+      </div>
+      <div class="card" style="gap:10px"><h2>Virus scanners</h2>
+        <p class="small muted" style="line-height:1.5">Hub can\u2019t scan files for viruses itself. Android doesn\u2019t let normal apps look inside other apps. These built-in scanners can:</p>
+        <button class="btn ghost" data-act="scanner" data-which="playprotect">${ic('search', 16)} Google Play Protect scan</button>
+        ${D.scan && D.scan.huaweiManager ? `<button class="btn ghost" data-act="scanner" data-which="huawei">${ic('search', 16)} Huawei Optimizer virus scan</button>` : ''}
+      </div>
     </div>
-    <div class="card" style="gap:10px"><h2>Keep it quick</h2>
-      <ul class="muted" style="line-height:1.6;margin:0;padding-left:20px">
-        <li>Keep at least 20% of storage free.</li>
-        <li>Turn on <b>Lite glass</b> in Settings if scrolling ever feels slow.</li>
-        <li>Uninstall apps you no longer use (long-press them in All apps).</li>
-        <li>In Developer options, set the three animation scales to 0.5x.</li>
-      </ul>
-      <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:6px">
-        <button class="btn ghost sm" data-act="settingsOpen" data-which="storage">Storage settings</button>
-        <button class="btn ghost sm" data-act="settingsOpen" data-which="battery">Battery settings</button>
-        <button class="btn ghost sm" data-act="settingsOpen" data-which="main">Android settings</button>
-      </div></div>
+    <div class="card" style="gap:12px">
+      <div class="card-h"><h2>Health check</h2><button class="btn sm" data-act="health">${D.busy ? '<span class="spin"></span> Checking…' : (D.scan ? ic('refresh', 14) + ' Check again' : ic('search', 14) + ' Run check')}</button></div>
+      ${score == null ? `<div class="empty">Checks storage, memory, heat, how long since a restart, and looks for apps with risky permissions (screen control, device admin, reading notifications, keyboards, apps from outside the app stores). Nothing is changed without you.</div>`
+        : `<div class="row" style="gap:18px">${ring(score / 100, 92, 9, `<span style="font-size:24px;font-weight:500">${score}</span>`)}
+            <span class="stack" style="gap:2px"><span style="font-size:20px;font-weight:500">${scoreTxt}</span><span class="small muted">Checked ${new Date(D.scan.at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span></span></div>
+          <div class="stack" style="gap:8px">${checks.map((c) => `<div class="health-row" style="align-items:flex-start">
+            <span class="dot ${c.lv}" style="margin-top:5px"></span>
+            <span class="grow stack" style="gap:4px;min-width:0"><span style="font-weight:500">${esc(c.t)}</span>${c.d ? `<span class="small muted" style="line-height:1.45">${esc(c.d)}</span>` : ''}
+              ${c.apps && c.apps.length ? `<span class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">${c.apps.slice(0, 12).map((a) => `<button class="chip" style="height:36px;padding:0 12px 0 6px;font-size:13px" data-act="appInfo" data-pkg="${esc(a.pkg)}"><img src="/icon/${esc(a.pkg)}" alt="" style="width:24px;height:24px;border-radius:6px">${esc(a.label)}</button>`).join('')}</span>
+                <span class="tiny muted">Tap an app to see its details or uninstall it.</span>` : ''}</span>
+            ${c.a ? `<button class="btn ghost sm" data-act="healthFix" data-fix="${c.a[0]}">${esc(c.a[1])}</button>` : ''}</div>`).join('')}</div>`}
+    </div>
   </div></div>`;
 };
 
@@ -1091,6 +1192,13 @@ const ACT = {
   go: (d) => { if (modalOpen()) closeModal(); go(d.page); },
   close: () => closeModal(),
   boost: () => boost(),
+  health: () => runHealth(),
+  scanner: (d) => N.openScanner(d.which),
+  healthFix: (d) => {
+    if (d.fix === 'boost') boost();
+    else if (d.fix.startsWith('scanner:')) N.openScanner(d.fix.slice(8));
+    else N.openSettings(d.fix);
+  },
   fridge: () => { K.tab = 'have'; go('kitchen'); },
   recipe: (d) => showRecipe(d.id),
   cook: (d) => cookMode(d.id, 0),
@@ -1147,7 +1255,7 @@ const ACT = {
       <button class="btn ghost" data-act="pickGameApp" data-pkg="${esc(a.pkg)}" data-label="${esc(a.label)}">${ic('games', 18)} Add to Games</button>
       <button class="btn ghost" data-act="appInfo" data-pkg="${esc(a.pkg)}">${ic('info', 18)} App details and uninstall</button>`);
   },
-  appInfo: (d) => { N.appInfo(d.pkg); closeModal(); },
+  appInfo: (d) => { N.appInfo(d.pkg); if (modalOpen()) closeModal(); },
   mplay: () => { if (npOn() && !M.player) { openNewPipe(curTrack()); return; } togglePlay(); },
   mnext: () => nextTrack(),
   mprev: () => prevTrack(),
