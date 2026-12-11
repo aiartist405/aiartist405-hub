@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Hub</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<img id="bg" class="bg" alt="">
+<div class="bg-shade"></div>
+
+<nav id="rail" aria-label="Sections"></nav>
+
+<div id="panel" class="glass">
+  <header id="top">
+    <div class="greet">
+      <h1 id="greet">Hello</h1>
+      <p id="sub"></p>
+    </div>
+    <div class="top-right">
+      <button class="chip" id="weatherChip" data-act="go" data-page="home" aria-label="Weather"><span id="weather">–</span></button>
+      <button class="chip" id="clockChip" data-act="go" data-page="home"><span id="clock">--:--</span></button>
+    </div>
+  </header>
+  <main id="view"></main>
+</div>
+
+<div id="ytDock" class="yt-dock"><div id="ytHost"></div></div>
+<div id="overlay"></div>
+<div id="timers" class="timers"></div>
+<div id="toast" class="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

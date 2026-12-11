@@ -1,0 +1,7 @@
+<resources>
+    <style name="HubTheme" parent="android:Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/hub_bg</item>
+        <item name="android:colorAccent">#F2C14E</item>
+        <item name="android:windowShowWallpaper">false</item>
+    </style>
+</resources>
