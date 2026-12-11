@@ -59,6 +59,7 @@ class Bridge(private val act: MainActivity) {
     fun openSettings(which: String) {
         val action = when (which) {
             "home" -> Settings.ACTION_HOME_SETTINGS
+            "defaults" -> Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
             "battery" -> Intent.ACTION_POWER_USAGE_SUMMARY
             "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
             "wifi" -> Settings.ACTION_WIFI_SETTINGS
@@ -69,7 +70,11 @@ class Bridge(private val act: MainActivity) {
         act.main.post {
             try { act.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             catch (_: Exception) {
-                try { act.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+                val fallback = if (which == "home") Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS else Settings.ACTION_SETTINGS
+                try { act.startActivity(Intent(fallback).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                catch (_: Exception) {
+                    try { act.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+                }
             }
         }
     }

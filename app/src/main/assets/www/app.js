@@ -170,7 +170,7 @@ function statRows(s) {
   if (!s) return [];
   const usedMem = s.memTotal - s.memAvail, usedSt = s.storageTotal - s.storageFree;
   return [
-    { k: 'mem', label: 'Memory in use', value: `${gb(usedMem)} / ${gb(s.memTotal)}`, pct: usedMem / s.memTotal * 100, color: '#fff' },
+    { k: 'mem', label: 'Memory', value: `${gb(usedMem)} / ${gb(s.memTotal)}`, pct: usedMem / s.memTotal * 100, color: '#fff' },
     { k: 'st', label: 'Storage', value: `${gb(s.storageFree)} free`, pct: usedSt / s.storageTotal * 100, color: 'rgba(255,255,255,.7)' },
     { k: 'bat', label: 'Battery' + (s.charging ? ' · charging' : ''), value: s.battery >= 0 ? s.battery + '%' : '–', pct: Math.max(2, s.battery), color: s.battery <= 15 && !s.charging ? 'var(--bad)' : 'var(--good)' },
   ];
@@ -447,10 +447,10 @@ async function setLight(id, on) {
 function lightRow(d, compact) {
   const st = L.status[d.id];
   const on = st === true;
-  const sub = st == null ? 'Not answering' : on ? 'On' : 'Off';
+  const sub = st == null ? 'Offline' : on ? 'On' : 'Off';
   return `<div class="light-row" style="${compact ? '' : 'min-height:72px'}">
     <span class="bulb ${on ? 'on' : ''}">${ic('bulb', 18)}</span>
-    <span class="grow stack"><span class="ellipsis" style="font-size:15px;font-weight:500">${esc(d.name)}</span><span class="tiny muted">${esc(d.room || 'Smart plug')} · ${sub}</span></span>
+    <span class="grow stack"><span class="ellipsis" style="font-size:15px;font-weight:500">${esc(d.name)}</span><span class="tiny muted ellipsis">${esc(compact ? sub : (d.room || 'Smart plug') + ' · ' + sub)}</span></span>
     <button class="switch ${on ? 'on' : ''} ${L.busy[d.id] ? 'busy' : ''}" role="switch" aria-checked="${on}" aria-label="${esc(d.name)}" data-act="light" data-id="${d.id}" data-on="${on ? 0 : 1}"><i></i></button>
   </div>`;
 }
@@ -524,14 +524,14 @@ VIEWS.home = () => {
     </div>
   </section>
 
-  <section class="card">
+  <section class="card" style="gap:10px">
     <div class="card-h"><h2>Lights</h2><button class="iconbtn" style="width:34px;height:34px" data-act="go" data-page="lights" aria-label="Manage lights">${ic('plus', 16)}</button></div>
     ${lts.length ? lts.map((d) => lightRow(d, true)).join('') : `<div class="empty">No smart plugs yet. When you get Shelly plugs, add them on the Lights page and they'll appear here.</div>`}
   </section>
 
   <section class="card" style="gap:10px">
     <div class="card-h"><h2>Games</h2><button class="small muted" data-act="go" data-page="games">View all</button></div>
-    ${g1 ? `<div class="photo-card" style="height:124px;flex-shrink:0;border-radius:18px">
+    ${g1 ? `<div class="photo-card" style="flex:1 1 0;min-height:84px;border-radius:18px">
       <img class="fill" src="${esc(gameArt(g1))}" alt="" style="${g1.type === 'app' ? 'object-fit:contain;padding:24px' : ''}">
       <div class="scrim"></div>
       <div class="over row" style="left:12px;right:10px;bottom:10px;justify-content:space-between;align-items:flex-end">
@@ -545,7 +545,7 @@ VIEWS.home = () => {
   </section>
 
   <section class="card">
-    <button class="photo-card" style="height:168px;flex-shrink:0;border-radius:18px;text-align:left" data-act="go" data-page="music" aria-label="Open music">
+    <button class="photo-card" style="flex:1 1 0;min-height:100px;border-radius:18px;text-align:left" data-act="go" data-page="music" aria-label="Open music">
       <img class="fill" data-music="thumb" src="${t ? `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg` : 'img/music_stage.jpg'}" alt="">
       <span class="pill" style="position:absolute;left:12px;top:12px"><span style="width:7px;height:7px;border-radius:9px;background:#FF5A4E"></span>Music video</span>
       <span class="iconbtn" style="position:absolute;right:10px;bottom:10px;width:36px;height:36px;background:rgba(20,18,17,.55)">${ic('full', 16)}</span>
@@ -564,14 +564,14 @@ VIEWS.home = () => {
     <div class="row" style="gap:14px">${ring(tot / target(), 100, 9)}
       <span class="stack" style="gap:2px"><span style="font-size:28px;font-weight:500">${money(tot)}</span><span class="small muted">of ${money(target())} this month</span></span></div>
     ${plats.slice(0, 2).map((p) => `<div class="row small" style="justify-content:space-between"><span class="muted">${esc(p)}</span><span>${money(byPlat[p] || 0)}</span></div>`).join('')}
-    <div style="flex:1"></div>
+    <div class="flexfill"></div>
     <button class="btn ghost wide" style="height:40px;border-radius:14px" data-act="addSale">${ic('plus', 16)} Add sale</button>
   </section>
 
   <section class="card">
     <div class="card-h"><h2>Device</h2><span class="small muted">MediaPad M5</span></div>
     ${statsHTML(s)}
-    <div style="flex:1"></div>
+    <div class="flexfill"></div>
     <button class="btn wide" style="height:48px;border-radius:16px" data-act="boost">${ic('bolt', 17)} Boost now</button>
   </section>
 </div>`;
@@ -829,7 +829,9 @@ VIEWS.settings = () => {
       </form>
       <div class="card"><h2>Home screen</h2>
         <p class="small muted">${homeOk ? 'The Hub is your home screen. The home button brings you back here.' : 'Make the Hub open when you press the home button.'}</p>
-        <button class="btn ghost" data-act="settingsOpen" data-which="home">${homeOk ? 'Change home app' : 'Set Hub as home app'}</button>
+        <div class="row" style="gap:10px;flex-wrap:wrap"><button class="btn ghost" data-act="settingsOpen" data-which="home">${homeOk ? 'Change home app' : 'Set Hub as home app'}</button>
+        <button class="btn ghost" data-act="settingsOpen" data-which="defaults">Default apps</button></div>
+        ${homeOk ? '' : '<p class="tiny muted" style="line-height:1.5">On Huawei: Settings → Apps → Default apps → Launcher → Hub. Or press the home button and pick Hub, then Always.</p>'}
       </div>
     </div>
     <div class="stack" style="gap:16px">
@@ -1247,12 +1249,29 @@ window.hubResume = () => {
 };
 
 // ================================================================= start
+function fitScreen() {
+  // The layout is designed at 1280×800. If the WebView ignores the viewport width, scale it ourselves.
+  const w = window.innerWidth;
+  if (w && Math.abs(w - 1280) > 40) document.documentElement.style.zoom = (w / 1280).toFixed(4);
+}
+fitScreen();
+function homePrompt() {
+  if (!isNative || S.get('homePromptDone', false)) return;
+  let ok = false; try { ok = N.isDefaultHome(); } catch (e) {}
+  if (ok) { S.set('homePromptDone', true); return; }
+  openModal(`<h2 style="font-size:22px">Make Hub your home screen?</h2>
+    <p class="muted" style="line-height:1.5">Then the home button always brings you back here. On the next screen choose <b>Hub</b>. On Huawei it's under <b>Default apps → Launcher</b>.</p>
+    <div class="row" style="gap:10px"><button class="btn" data-act="homeYes">Set it now</button><button class="btn ghost" data-act="homeLater">Not now</button></div>`);
+}
+ACT.homeYes = () => { S.set('homePromptDone', true); closeModal(); N.openSettings('home'); };
+ACT.homeLater = () => { S.set('homePromptDone', true); closeModal(); };
 applyLook();
 tickClock();
 render();
 renderTimers();
 loadWeather();
 setInterval(tickClock, 15000);
+setTimeout(homePrompt, 1200);
 setInterval(() => { if (state.page === 'home' || state.page === 'device') updateStats(); }, 5000);
 setInterval(() => { $$('[data-ctrl]').forEach((e) => { e.textContent = controllerText(); }); }, 5000);
 setInterval(loadWeather, 30 * 60000);

@@ -66,6 +66,11 @@ class MainActivity : Activity() {
             allowFileAccess = false
             cacheMode = WebSettings.LOAD_DEFAULT
             textZoom = 100
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
         }
         web.isVerticalScrollBarEnabled = false
         web.isHorizontalScrollBarEnabled = false
