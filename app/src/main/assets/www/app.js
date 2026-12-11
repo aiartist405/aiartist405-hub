@@ -43,7 +43,7 @@ function makeMockNative() {
   const fire = (id, obj) => setTimeout(() => window.__hubCb(id, JSON.stringify(obj)), 200);
   return {
     apps: () => JSON.stringify([{ pkg: 'com.android.chrome', label: 'Chrome' }, { pkg: 'com.google.android.youtube', label: 'YouTube' }, { pkg: 'com.spotify.music', label: 'Spotify' }, { pkg: 'com.netflix', label: 'Netflix' }, { pkg: 'com.android.camera', label: 'Camera' }, { pkg: 'com.aiartist.rotation', label: 'Rotation' }]),
-    launch: () => true, appInfo: () => {}, openSettings: () => {}, isDefaultHome: () => false,
+    launch: () => true, hasApp: () => true, openIn: () => true, appInfo: () => {}, openSettings: () => {}, isDefaultHome: () => false,
     stats: () => JSON.stringify({ memTotal: 3.7 * 1073741824, memAvail: 1.6 * 1073741824, storageTotal: 52 * 1073741824, storageFree: 18 * 1073741824, battery: 64, charging: true, tempC: 31.5, health: 'Good', model: 'CMR-AL09', android: '8.0.0' }),
     boost: (id) => fire(id, { freedMB: 212, checked: 31 }),
     http: (id, method, url, headers, body) => {
@@ -353,6 +353,15 @@ function playTrack(i) {
     refreshMusicUI();
     placePlayer();
   });
+}
+const NP = 'org.schabi.newpipe';
+const hasNewPipe = () => { try { return !!(N.hasApp && N.hasApp(NP)); } catch (e) { return false; } };
+const npOn = () => hasNewPipe() && C('npDefault', true);
+function openNewPipe(t) {
+  if (M.player && M.ready && M.playing) M.player.pauseVideo();
+  const ok = t ? N.openIn(NP, 'https://www.youtube.com/watch?v=' + t.id) : N.launch(NP);
+  if (!ok) toast('NewPipe isn\u2019t installed');
+  else if (t) toast('Opening in NewPipe – tap the headphones for background play', 4000);
 }
 function nextTrack() { if (M.idx < M.queue.length - 1) playTrack(M.idx + 1); else { M.playing = false; refreshMusicUI(); } }
 function prevTrack() { if (M.player && M.ready && M.player.getCurrentTime() > 5) M.player.seekTo(0, true); else if (M.idx > 0) playTrack(M.idx - 1); }
@@ -677,7 +686,7 @@ VIEWS.music = () => {
       ${M.loading ? '<div class="row muted"><span class="spin"></span> Searching…</div>' : ''}
       <div class="stack" style="gap:2px">${M.results.map((r, i) => `<div class="row" style="gap:4px">
         <button class="list-item grow" data-act="ytPlay" data-i="${i}"><img class="thumb" src="${esc(r.thumb)}" alt="" style="width:96px;height:54px;border-radius:10px"><span class="grow stack" style="min-width:0"><span class="ellipsis" style="font-size:14px;font-weight:500">${esc(r.title)}</span><span class="tiny muted ellipsis">${esc(r.channel)}</span></span></button>
-        <button class="iconbtn bare" data-act="ytQueue" data-i="${i}" aria-label="Add to Up next">${ic('plus', 18)}</button></div>`).join('')}</div>`;
+        ${npOn() ? `<button class="iconbtn bare" data-act="npSave" data-i="${i}" aria-label="Keep in library">${ic('heart', 18)}</button>` : `<button class="iconbtn bare" data-act="ytQueue" data-i="${i}" aria-label="Add to Up next">${ic('plus', 18)}</button>`}</div>`).join('')}</div>`;
   } else if (M.tab === 'queue') {
     side = M.queue.length ? `<div class="row" style="justify-content:flex-end"><button class="small muted" data-act="qClear">Clear</button></div><div class="stack" style="gap:2px">${M.queue.map((r, i) => `<div class="row" style="gap:4px">
         <button class="list-item qitem grow ${i === M.idx ? 'on' : ''}" data-i="${i}" data-act="qPlay"><img class="thumb" src="${esc(thumbOf(r))}" alt="" style="width:96px;height:54px;border-radius:10px"><span class="grow stack" style="min-width:0"><span class="ellipsis" style="font-size:14px;font-weight:500">${esc(r.title)}</span><span class="tiny muted ellipsis">${esc(r.channel)}</span></span></button>
@@ -702,6 +711,12 @@ VIEWS.music = () => {
         <button class="iconbtn bare" data-act="mnext" aria-label="Next">${ic('nextT', 20)}</button>
       </div>
       <div class="row small muted"><div class="progress grow" data-act="seek"><i data-music="bar" style="width:0%"></i></div><span data-music="time" style="font-variant-numeric:tabular-nums">0:00 / 0:00</span></div>
+      ${hasNewPipe() ? `<div class="light-row" style="min-height:64px">
+        <span class="bulb on">${ic('music', 18)}</span>
+        <span class="grow stack"><span style="font-weight:500">Play ad-free in NewPipe</span><span class="tiny muted">Keeps playing with the screen off · tap the headphones in NewPipe</span></span>
+        <span class="tiny muted">Always</span><button class="switch ${C('npDefault', true) ? 'on' : ''}" role="switch" aria-checked="${C('npDefault', true)}" aria-label="Always play in NewPipe" data-act="npToggle"><i></i></button>
+        <button class="btn sm" data-act="npOpen">${t ? 'Open this song' : 'Open NewPipe'}</button></div>`
+      : `<div class="empty small">For ad-free music that keeps playing with the screen off, install <b>NewPipe</b> from F-Droid. Hub will then send songs to it.</div>`}
     </div>
     <div class="card" style="overflow:hidden">
       <div class="tabs" style="justify-content:space-between">${[['search', 'Search'], ['queue', 'Up next'], ['lib', 'Library']].map(([k, l]) => `<button class="${M.tab === k ? 'on' : ''}" data-act="mtab" data-tab="${k}" style="flex:1">${l}</button>`).join('')}</div>
@@ -1027,11 +1042,11 @@ const ACT = {
       <button class="btn ghost" data-act="appInfo" data-pkg="${esc(a.pkg)}">${ic('info', 18)} App details and uninstall</button>`);
   },
   appInfo: (d) => { N.appInfo(d.pkg); closeModal(); },
-  mplay: () => togglePlay(),
+  mplay: () => { if (npOn() && !M.player) { openNewPipe(curTrack()); return; } togglePlay(); },
   mnext: () => nextTrack(),
   mprev: () => prevTrack(),
   mtab: (d) => { M.tab = d.tab; render(); },
-  ytPlay: (d) => queueAdd(M.results[+d.i], true),
+  ytPlay: (d) => { const t = M.results[+d.i]; if (npOn()) { openNewPipe(t); return; } queueAdd(t, true); },
   ytQueue: (d) => queueAdd(M.results[+d.i], false),
   qPlay: (d) => playTrack(+d.i),
   qDel: (d) => {
@@ -1045,7 +1060,10 @@ const ACT = {
     if (M.lib.some((x) => x.id === t.id)) M.lib = M.lib.filter((x) => x.id !== t.id); else { M.lib.unshift(t); toast('Kept in your library'); }
     S.set('lib', M.lib); render();
   },
-  libPlay: (d) => queueAdd(M.lib[+d.i], true),
+  libPlay: (d) => { const t = M.lib[+d.i]; if (npOn()) { openNewPipe(t); return; } queueAdd(t, true); },
+  npOpen: () => openNewPipe(curTrack()),
+  npToggle: () => { setCfg({ npDefault: !C('npDefault', true) }); render(); },
+  npSave: (d) => { const t = M.results[+d.i]; if (!M.lib.some((x) => x.id === t.id)) { M.lib.unshift(t); S.set('lib', M.lib); toast('Kept in your library'); } },
   libDel: (d) => { M.lib.splice(+d.i, 1); S.set('lib', M.lib); render(); },
   libAll: () => { M.queue = M.lib.slice(); S.set('queue', M.queue); playTrack(0); M.tab = 'queue'; render(); },
   seek: (d, el, ev) => {
@@ -1108,7 +1126,7 @@ const FORMS = {
   ytSearch: (f) => {
     const q = f.q.value.trim(); if (!q) return;
     const id = ytIdFrom(q);
-    if (id) { queueAdd({ id, title: 'YouTube video', channel: 'Pasted link' }, true); fillTitle(id); return; }
+    if (id) { if (npOn()) { openNewPipe({ id }); return; } queueAdd({ id, title: 'YouTube video', channel: 'Pasted link' }, true); fillTitle(id); return; }
     ytSearch(q);
   },
   appSearch: () => {},

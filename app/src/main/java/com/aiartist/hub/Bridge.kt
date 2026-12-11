@@ -46,6 +46,19 @@ class Bridge(private val act: MainActivity) {
     }
 
     @JavascriptInterface
+    fun hasApp(pkg: String): Boolean = try {
+        act.packageManager.getPackageInfo(pkg, 0); true
+    } catch (_: Exception) { false }
+
+    @JavascriptInterface
+    fun openIn(pkg: String, url: String): Boolean {
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (i.resolveActivity(act.packageManager) == null) return launch(pkg)
+        act.main.post { try { act.startActivity(i) } catch (_: Exception) { launch(pkg) } }
+        return true
+    }
+
+    @JavascriptInterface
     fun appInfo(pkg: String) {
         act.main.post {
             try {
