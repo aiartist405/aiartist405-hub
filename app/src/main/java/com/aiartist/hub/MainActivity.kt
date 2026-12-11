@@ -27,6 +27,13 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 
+/** A WebView that keeps telling the page it is visible, so music keeps playing when Hub is in the background. */
+class BgWebView(ctx: android.content.Context) : WebView(ctx) {
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        if (visibility != View.GONE) super.onWindowVisibilityChanged(View.VISIBLE)
+    }
+}
+
 class MainActivity : Activity() {
 
     lateinit var web: WebView
@@ -46,7 +53,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawable(ColorDrawable(Color.parseColor("#0F0E0D")))
         root = FrameLayout(this)
-        web = WebView(this)
+        web = BgWebView(this)
+        current = this
         web.setBackgroundColor(Color.parseColor("#0F0E0D"))
         root.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
@@ -233,7 +241,14 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onDestroy() {
+        if (current === this) current = null
+        try { stopService(Intent(this, MusicService::class.java)) } catch (_: Exception) {}
+        super.onDestroy()
+    }
+
     companion object {
+        @Volatile var current: MainActivity? = null
         const val REQ_CAMERA = 41
         const val REQ_GALLERY = 42
     }

@@ -196,6 +196,17 @@ class Bridge(private val act: MainActivity) {
     fun keepAwake(on: Boolean) = act.keepAwake(on)
 
     @JavascriptInterface
+    fun mediaState(playing: Boolean, title: String, artist: String) {
+        act.main.post {
+            try {
+                val i = Intent(act, MusicService::class.java)
+                    .putExtra("playing", playing).putExtra("title", title).putExtra("artist", artist)
+                act.startForegroundService(i)
+            } catch (_: Exception) {}
+        }
+    }
+
+    @JavascriptInterface
     fun pick(id: String, purpose: String, camera: Boolean) = act.pick(id, purpose, camera)
 
     @JavascriptInterface

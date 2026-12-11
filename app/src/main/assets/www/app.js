@@ -51,7 +51,7 @@ function makeMockNative() {
         .then(async (r) => fire(id, { status: r.status, body: await r.text() }))
         .catch((e) => fire(id, { status: 0, body: '', error: String(e) }));
     },
-    keepAwake: () => {}, pick: (id) => fire(id, { cancelled: true }), controllers: () => '[]',
+    keepAwake: () => {}, mediaState: () => {}, pick: (id) => fire(id, { cancelled: true }), controllers: () => '[]',
     openGame: (url) => window.open(url, '_blank'), toast: (m) => toast(m), version: () => 'browser',
   };
 }
@@ -88,6 +88,7 @@ const P = {
 };
 const FILL = {
   play: '<path d="M8 5l11 7-11 7z"/>',
+  heartFill: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
   pause: '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>',
   prev: '<path d="M6 5h2v14H6zM20 5v14L9 12z"/>',
   nextT: '<path d="M16 5h2v14h-2zM4 5v14l11-7z"/>',
@@ -317,8 +318,64 @@ function stepTimers(text) {
 }
 
 // ---------------------------------------------------------------- music (YouTube)
-const M = { queue: S.get('queue', []), idx: S.get('qidx', 0), lib: S.get('lib', []), tab: 'search', results: [], q: '', playing: false, ready: false, player: null, loading: false };
+const M = { queue: S.get('queue', []), idx: S.get('qidx', 0), lib: S.get('lib', []), tab: 'search', libView: 'liked', openPl: null, openArtist: null, results: [], q: '', playing: false, ready: false, player: null, loading: false };
 const curTrack = () => M.queue[M.idx] || null;
+const playlists = () => S.get('playlists', []);
+const isLiked = (t) => !!t && M.lib.some((x) => x.id === t.id);
+function artistOf(t) {
+  if (!t) return '';
+  if (t.artist) return t.artist;
+  const title = String(t.title || '');
+  const m = title.match(/^\s*([^\-–—|]{2,60}?)\s+[-–—]\s+/);
+  let a = m ? m[1] : String(t.channel || '');
+  a = a.replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').replace(/\s*(official|music|channel|tv)\s*$/i, '')
+    .replace(/\s+(ft\.?|feat\.?|featuring|x|&)\s+.*$/i, '').trim();
+  return a || String(t.channel || 'Unknown');
+}
+function artistGroups() {
+  const g = {};
+  M.lib.forEach((t) => { const a = artistOf(t); (g[a] = g[a] || []).push(t); });
+  return g;
+}
+function trackFrom(src, i) {
+  if (src === 'results') return M.results[i];
+  if (src === 'queue') return M.queue[i];
+  if (src === 'lib') return M.lib[i];
+  if (src && src.startsWith('pl:')) { const p = playlists().find((x) => x.id === src.slice(3)); return p && p.tracks[i]; }
+  return null;
+}
+const slim = (t) => ({ id: t.id, title: t.title, channel: t.channel, thumb: t.thumb });
+function toggleLike(t) {
+  if (!t) return;
+  if (isLiked(t)) { M.lib = M.lib.filter((x) => x.id !== t.id); toast('Removed from liked music'); }
+  else { M.lib.unshift(slim(t)); toast('Added to liked music'); }
+  S.set('lib', M.lib);
+}
+function playListOf(list, shuffle) {
+  if (!list || !list.length) return;
+  let q = list.map(slim);
+  if (shuffle) for (let i = q.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [q[i], q[j]] = [q[j], q[i]]; }
+  M.queue = q; S.set('queue', q); playTrack(0); render();
+}
+function trackMenu(t) {
+  if (!t) return;
+  const pls = playlists();
+  openModal(`<div class="row"><img src="${esc(thumbOf(t))}" alt="" style="width:96px;height:54px;border-radius:10px;object-fit:cover"><span class="grow stack" style="min-width:0"><span class="ellipsis" style="font-size:18px;font-weight:500">${esc(t.title)}</span><span class="small muted">${esc(artistOf(t))}</span></span><button class="iconbtn" data-act="close" aria-label="Close">${ic('x', 18)}</button></div>
+    <div class="row" style="gap:10px;flex-wrap:wrap">
+      <button class="btn" data-act="menuPlay">${ic('play', 16)} Play now</button>
+      <button class="btn ghost" data-act="menuQueue">${ic('plus', 16)} Up next</button>
+      <button class="btn ghost" data-act="menuLike">${ic(isLiked(t) ? 'heartFill' : 'heart', 16)} ${isLiked(t) ? 'Liked' : 'Like'}</button>
+    </div>
+    <span class="small muted">Add to a playlist</span>
+    <div class="stack" style="gap:4px">${pls.map((p) => { const has = p.tracks.some((x) => x.id === t.id); return `<button class="list-item" data-act="menuAddPl" data-id="${p.id}"><span class="bulb ${has ? 'on' : ''}">${ic(has ? 'heartFill' : 'list', 18)}</span><span class="grow">${esc(p.name)}</span><span class="tiny muted">${has ? 'Added' : p.tracks.length + ' songs'}</span></button>`; }).join('')}</div>
+    <form class="row" style="gap:8px" data-form="menuNewPl"><input class="field" name="name" placeholder="New playlist" style="height:44px"><button class="btn sm" type="submit">Create and add</button></form>`);
+  M.menuTrack = t;
+}
+function addToPlaylist(id, t) {
+  const pls = playlists(); const p = pls.find((x) => x.id === id); if (!p || !t) return;
+  if (p.tracks.some((x) => x.id === t.id)) { toast(`Already in ${p.name}`); return; }
+  p.tracks.push(slim(t)); S.set('playlists', pls); toast(`Added to ${p.name}`);
+}
 let ytLoading = false; let ytPending = null;
 function loadYT(then) {
   if (window.YT && window.YT.Player) { then(); return; }
@@ -340,9 +397,10 @@ function playTrack(i) {
         videoId: t.id, width: '100%', height: '100%',
         playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1, origin: location.origin },
         events: {
-          onReady: (e) => { M.ready = true; e.target.playVideo(); },
+          onReady: (e) => { M.ready = true; e.target.playVideo(); placePlayer(); },
           onStateChange: (e) => {
             M.playing = e.data === 1;
+            if (e.data === 1 || e.data === 2) nativeMedia();
             if (e.data === 0) nextTrack();
             refreshMusicUI();
           },
@@ -356,14 +414,22 @@ function playTrack(i) {
 }
 const NP = 'org.schabi.newpipe';
 const hasNewPipe = () => { try { return !!(N.hasApp && N.hasApp(NP)); } catch (e) { return false; } };
-const npOn = () => hasNewPipe() && C('npDefault', true);
+const npOn = () => false;
 function openNewPipe(t) {
   if (M.player && M.ready && M.playing) M.player.pauseVideo();
   const ok = t ? N.openIn(NP, 'https://www.youtube.com/watch?v=' + t.id) : N.launch(NP);
   if (!ok) toast('NewPipe isn\u2019t installed');
   else if (t) toast('Opening in NewPipe – tap the headphones for background play', 4000);
 }
-function nextTrack() { if (M.idx < M.queue.length - 1) playTrack(M.idx + 1); else { M.playing = false; refreshMusicUI(); } }
+function nativeMedia() {
+  const t = curTrack();
+  try { if (N.mediaState) N.mediaState(!!M.playing, t ? t.title : '', t ? artistOf(t) : ''); } catch (e) {}
+}
+window.hubMedia = (cmd) => {
+  if (cmd === 'toggle') togglePlay(); else if (cmd === 'next') nextTrack(); else if (cmd === 'prev') prevTrack();
+  else if (cmd === 'pause' && M.player && M.ready) M.player.pauseVideo();
+};
+function nextTrack() { if (M.idx < M.queue.length - 1) playTrack(M.idx + 1); else { M.playing = false; refreshMusicUI(); nativeMedia(); } }
 function prevTrack() { if (M.player && M.ready && M.player.getCurrentTime() > 5) M.player.seekTo(0, true); else if (M.idx > 0) playTrack(M.idx - 1); }
 function togglePlay() {
   if (!curTrack()) { go('music'); return; }
@@ -394,12 +460,18 @@ function ytIdFrom(s) {
 const thumbOf = (t) => t.thumb || `https://i.ytimg.com/vi/${t.id}/mqdefault.jpg`;
 function placePlayer() {
   const dock = $('#ytDock');
-  const box = state.page === 'music' && !$('#overlay').classList.contains('show') ? $('#playerBox') : null;
-  if (box && curTrack()) {
+  const free = !$('#overlay').classList.contains('show');
+  let box = null, interactive = false;
+  if (free && curTrack() && M.player) {
+    if (state.page === 'music') { box = $('#playerBox'); interactive = true; }
+    else if (state.page === 'home') box = $('#homeVideo');
+  }
+  if (box) {
     const r = box.getBoundingClientRect();
-    Object.assign(dock.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
-    dock.classList.add('show');
+    Object.assign(dock.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', borderRadius: interactive ? '22px' : '18px' });
+    dock.classList.toggle('show', interactive);
   } else {
+    // Off screen but still playing, so music carries on from any page.
     Object.assign(dock.style, { left: '-4000px', top: '0px', width: '640px', height: '360px' });
     dock.classList.remove('show');
   }
@@ -408,7 +480,7 @@ function refreshMusicUI() {
   const t = curTrack();
   $$('[data-music="play"]').forEach((b) => { b.innerHTML = ic(M.playing ? 'pause' : 'play', 18); b.setAttribute('aria-label', M.playing ? 'Pause' : 'Play'); });
   $$('[data-music="title"]').forEach((e) => { e.textContent = t ? t.title : 'Nothing playing'; });
-  $$('[data-music="artist"]').forEach((e) => { e.textContent = t ? t.channel : 'Search for a song or paste a link'; });
+  $$('[data-music="artist"]').forEach((e) => { e.textContent = t ? artistOf(t) : 'Search for a song or paste a link'; });
   $$('[data-music="thumb"]').forEach((e) => { e.src = t ? `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg` : 'img/music_stage.jpg'; });
   if (state.page === 'music') {
     $$('.qitem').forEach((e) => e.classList.toggle('on', +e.dataset.i === M.idx));
@@ -554,7 +626,7 @@ VIEWS.home = () => {
   </section>
 
   <section class="card">
-    <button class="photo-card" style="flex:1 1 0;min-height:100px;border-radius:18px;text-align:left" data-act="go" data-page="music" aria-label="Open music">
+    <button class="photo-card" id="homeVideo" style="flex:1 1 0;min-height:100px;border-radius:18px;text-align:left" data-act="go" data-page="music" aria-label="Open music">
       <img class="fill" data-music="thumb" src="${t ? `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg` : 'img/music_stage.jpg'}" alt="">
       <span class="pill" style="position:absolute;left:12px;top:12px"><span style="width:7px;height:7px;border-radius:9px;background:#FF5A4E"></span>Music video</span>
       <span class="iconbtn" style="position:absolute;right:10px;bottom:10px;width:36px;height:36px;background:rgba(20,18,17,.55)">${ic('full', 16)}</span>
@@ -679,44 +751,78 @@ AFTER.games = () => {};
 VIEWS.music = () => {
   const t = curTrack();
   const hasKey = !!C('ytKey', '');
+  const row = (r, i, src) => `<div class="row" style="gap:2px">
+      <button class="list-item grow ${src === 'queue' ? 'qitem' : ''} ${src === 'queue' && i === M.idx ? 'on' : ''}" data-act="trackPlay" data-src="${src}" data-i="${i}" data-long="trackMenu">
+        <img class="thumb" src="${esc(thumbOf(r))}" alt="" style="width:84px;height:47px;border-radius:10px">
+        <span class="grow stack" style="min-width:0"><span class="ellipsis" style="font-size:14px;font-weight:500">${esc(r.title)}</span><span class="tiny muted ellipsis">${esc(artistOf(r))}</span></span></button>
+      <button class="iconbtn bare" style="width:40px;${isLiked(r) ? 'color:var(--accent)' : ''}" data-act="likeTrack" data-src="${src}" data-i="${i}" aria-label="${isLiked(r) ? 'Unlike' : 'Like'}" aria-pressed="${isLiked(r)}">${ic(isLiked(r) ? 'heartFill' : 'heart', 18)}</button>
+      ${src === 'results' ? `<button class="iconbtn bare" style="width:40px" data-act="ytQueue" data-i="${i}" aria-label="Add to Up next">${ic('plus', 18)}</button>` : ''}
+      ${src === 'queue' ? `<button class="iconbtn bare" style="width:40px" data-act="qDel" data-i="${i}" aria-label="Remove">${ic('x', 16)}</button>` : ''}
+    </div>`;
   let side = '';
   if (M.tab === 'search') {
     side = `<form class="search" data-form="ytSearch">${ic('search', 18)}<input name="q" value="${esc(M.q)}" placeholder="${hasKey ? 'Search songs and videos' : 'Paste a YouTube link'}" aria-label="Search music"></form>
       ${!hasKey ? `<div class="empty">Paste any YouTube link above to play it. To search, add your YouTube key in <button class="small" style="text-decoration:underline" data-act="go" data-page="settings">Settings</button> (the same key Rotation uses).</div>` : ''}
       ${M.loading ? '<div class="row muted"><span class="spin"></span> Searching…</div>' : ''}
-      <div class="stack" style="gap:2px">${M.results.map((r, i) => `<div class="row" style="gap:4px">
-        <button class="list-item grow" data-act="ytPlay" data-i="${i}"><img class="thumb" src="${esc(r.thumb)}" alt="" style="width:96px;height:54px;border-radius:10px"><span class="grow stack" style="min-width:0"><span class="ellipsis" style="font-size:14px;font-weight:500">${esc(r.title)}</span><span class="tiny muted ellipsis">${esc(r.channel)}</span></span></button>
-        ${npOn() ? `<button class="iconbtn bare" data-act="npSave" data-i="${i}" aria-label="Keep in library">${ic('heart', 18)}</button>` : `<button class="iconbtn bare" data-act="ytQueue" data-i="${i}" aria-label="Add to Up next">${ic('plus', 18)}</button>`}</div>`).join('')}</div>`;
+      ${M.results.length ? '<span class="tiny muted">Long-press a song to add it to a playlist</span>' : ''}
+      <div class="stack" style="gap:2px">${M.results.map((r, i) => row(r, i, 'results')).join('')}</div>`;
   } else if (M.tab === 'queue') {
-    side = M.queue.length ? `<div class="row" style="justify-content:flex-end"><button class="small muted" data-act="qClear">Clear</button></div><div class="stack" style="gap:2px">${M.queue.map((r, i) => `<div class="row" style="gap:4px">
-        <button class="list-item qitem grow ${i === M.idx ? 'on' : ''}" data-i="${i}" data-act="qPlay"><img class="thumb" src="${esc(thumbOf(r))}" alt="" style="width:96px;height:54px;border-radius:10px"><span class="grow stack" style="min-width:0"><span class="ellipsis" style="font-size:14px;font-weight:500">${esc(r.title)}</span><span class="tiny muted ellipsis">${esc(r.channel)}</span></span></button>
-        <button class="iconbtn bare" data-act="qDel" data-i="${i}" aria-label="Remove">${ic('x', 16)}</button></div>`).join('')}</div>`
+    side = M.queue.length ? `<div class="row" style="justify-content:flex-end"><button class="small muted" data-act="qClear">Clear</button></div><div class="stack" style="gap:2px">${M.queue.map((r, i) => row(r, i, 'queue')).join('')}</div>`
       : `<div class="empty">Nothing queued. Search for something and tap + to add it.</div>`;
   } else {
-    side = M.lib.length ? `<div class="stack" style="gap:2px">${M.lib.map((r, i) => `<div class="row" style="gap:4px">
-        <button class="list-item grow" data-act="libPlay" data-i="${i}"><img class="thumb" src="${esc(thumbOf(r))}" alt="" style="width:96px;height:54px;border-radius:10px"><span class="grow stack" style="min-width:0"><span class="ellipsis" style="font-size:14px;font-weight:500">${esc(r.title)}</span><span class="tiny muted ellipsis">${esc(r.channel)}</span></span></button>
-        <button class="iconbtn bare" data-act="libDel" data-i="${i}" aria-label="Remove from library">${ic('x', 16)}</button></div>`).join('')}</div>
-        <button class="btn ghost" data-act="libAll">${ic('play', 16)} Play all</button>`
-      : `<div class="empty">Tap the heart while a song plays to keep it here.</div>`;
+    const views = [['liked', 'Liked'], ['playlists', 'Playlists'], ['artists', 'Artists']];
+    const chips = `<div class="chips">${views.map(([k, l]) => `<button class="${M.libView === k ? 'on' : ''}" data-act="libView" data-v="${k}">${l}</button>`).join('')}</div>`;
+    let inner = '';
+    if (M.libView === 'liked') {
+      inner = M.lib.length ? `<button class="btn ghost sm" data-act="playList" data-src="lib">${ic('play', 14)} Play all ${M.lib.length}</button>
+        <div class="stack" style="gap:2px">${M.lib.map((r, i) => row(r, i, 'lib')).join('')}</div>`
+        : `<div class="empty">Tap the heart on any song to keep it here.</div>`;
+    } else if (M.libView === 'playlists') {
+      const pls = playlists();
+      const open = M.openPl && pls.find((p) => p.id === M.openPl);
+      if (open) {
+        inner = `<div class="row"><button class="iconbtn bare" data-act="plBack" aria-label="Back">${ic('back', 18)}</button><span class="grow ellipsis" style="font-size:17px;font-weight:500">${esc(open.name)}</span><button class="iconbtn bare" data-act="plDel" data-id="${open.id}" aria-label="Delete playlist">${ic('trash', 16)}</button></div>
+          ${open.tracks.length ? `<button class="btn ghost sm" data-act="playList" data-src="pl:${open.id}">${ic('play', 14)} Play all ${open.tracks.length}</button>
+          <div class="stack" style="gap:2px">${open.tracks.map((r, i) => `<div class="row" style="gap:2px">${row(r, i, 'pl:' + open.id).replace(/^<div class="row" style="gap:2px">/, '').replace(/<\/div>\s*$/, '')}<button class="iconbtn bare" style="width:40px" data-act="plRemove" data-id="${open.id}" data-i="${i}" aria-label="Remove from playlist">${ic('x', 16)}</button></div>`).join('')}</div>`
+          : `<div class="empty">Empty for now. Long-press any song and choose this playlist.</div>`}`;
+      } else {
+        inner = `<form class="row" style="gap:8px" data-form="newPlaylist"><input class="field" name="name" placeholder="New playlist name" style="height:42px"><button class="btn sm" type="submit">Create</button></form>
+          ${pls.length ? `<div class="stack" style="gap:2px">${pls.map((p) => `<button class="list-item" data-act="plOpen" data-id="${p.id}">
+            ${p.tracks[0] ? `<img class="thumb" src="${esc(thumbOf(p.tracks[0]))}" alt="" style="width:56px;height:56px;border-radius:12px">` : `<span class="bulb" style="width:56px;height:56px;border-radius:12px">${ic('list', 20)}</span>`}
+            <span class="grow stack"><span style="font-weight:500">${esc(p.name)}</span><span class="tiny muted">${p.tracks.length} song${p.tracks.length === 1 ? '' : 's'}</span></span></button>`).join('')}</div>`
+          : `<div class="empty">No playlists yet. Make one above, or long-press any song.</div>`}`;
+      }
+    } else {
+      const groups = artistGroups();
+      if (M.openArtist && groups[M.openArtist]) {
+        const list = groups[M.openArtist];
+        inner = `<div class="row"><button class="iconbtn bare" data-act="artistBack" aria-label="Back">${ic('back', 18)}</button><span class="grow ellipsis" style="font-size:17px;font-weight:500">${esc(M.openArtist)}</span></div>
+          <div class="row" style="gap:8px"><button class="btn ghost sm" data-act="playList" data-src="artist">${ic('play', 14)} Play all</button><button class="btn ghost sm" data-act="playList" data-src="artist" data-shuffle="1">Shuffle</button></div>
+          <div class="stack" style="gap:2px">${list.map((r) => row(r, M.lib.indexOf(r), 'lib')).join('')}</div>`;
+      } else {
+        const names = Object.keys(groups).sort((a, b) => a.localeCompare(b));
+        inner = names.length ? `<div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">${names.map((n) => `<button class="ai-card" style="padding:10px;gap:6px" data-act="artistOpen" data-name="${esc(n)}">
+            <img src="${esc(thumbOf(groups[n][0]))}" alt="" style="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px">
+            <span class="ellipsis" style="font-weight:500">${esc(n)}</span><span class="tiny muted">${groups[n].length} song${groups[n].length === 1 ? '' : 's'}</span></button>`).join('')}</div>`
+          : `<div class="empty">Songs you like are sorted into artists here automatically.</div>`;
+      }
+    }
+    side = chips + inner;
   }
-  const liked = t && M.lib.some((x) => x.id === t.id);
-  return `<div class="split" style="height:100%">
+  const liked = t && isLiked(t);
+  return `<div class="split" style="height:100%;grid-template-columns:minmax(0,1fr) 390px">
     <div class="stack" style="gap:14px;min-width:0">
       <div class="player-box" id="playerBox">${t ? '' : `<div class="idle">${ic('music', 40)}<span>Pick something to play</span></div>`}</div>
       <div class="row">
-        <span class="grow stack"><span class="ellipsis" style="font-size:20px;font-weight:500" data-music="title">${esc(t ? t.title : 'Nothing playing')}</span><span class="muted ellipsis" data-music="artist">${esc(t ? t.channel : 'Search for a song or paste a link')}</span></span>
-        <button class="iconbtn bare" data-act="like" aria-label="Keep in library" style="${liked ? 'color:var(--accent)' : ''}">${ic('heart', 20)}</button>
+        <span class="grow stack" style="min-width:0"><span class="ellipsis" style="font-size:20px;font-weight:500" data-music="title">${esc(t ? t.title : 'Nothing playing')}</span><span class="muted ellipsis" data-music="artist">${esc(t ? artistOf(t) : 'Search for a song or paste a link')}</span></span>
+        <button class="iconbtn bare" data-act="like" aria-label="${liked ? 'Unlike' : 'Like'}" aria-pressed="${!!liked}" style="${liked ? 'color:var(--accent)' : ''}">${ic(liked ? 'heartFill' : 'heart', 20)}</button>
+        <button class="iconbtn bare" data-act="trackMenuCur" aria-label="Add to playlist">${ic('list', 20)}</button>
         <button class="iconbtn bare" data-act="mprev" aria-label="Previous">${ic('prev', 20)}</button>
         <button class="iconbtn white" style="width:54px;height:54px" data-act="mplay" data-music="play" aria-label="Play">${ic(M.playing ? 'pause' : 'play', 20)}</button>
         <button class="iconbtn bare" data-act="mnext" aria-label="Next">${ic('nextT', 20)}</button>
       </div>
       <div class="row small muted"><div class="progress grow" data-act="seek"><i data-music="bar" style="width:0%"></i></div><span data-music="time" style="font-variant-numeric:tabular-nums">0:00 / 0:00</span></div>
-      ${hasNewPipe() ? `<div class="light-row" style="min-height:64px">
-        <span class="bulb on">${ic('music', 18)}</span>
-        <span class="grow stack"><span style="font-weight:500">Play ad-free in NewPipe</span><span class="tiny muted">Keeps playing with the screen off · tap the headphones in NewPipe</span></span>
-        <span class="tiny muted">Always</span><button class="switch ${C('npDefault', true) ? 'on' : ''}" role="switch" aria-checked="${C('npDefault', true)}" aria-label="Always play in NewPipe" data-act="npToggle"><i></i></button>
-        <button class="btn sm" data-act="npOpen">${t ? 'Open this song' : 'Open NewPipe'}</button></div>`
-      : `<div class="empty small">For ad-free music that keeps playing with the screen off, install <b>NewPipe</b> from F-Droid. Hub will then send songs to it.</div>`}
+      ${hasNewPipe() ? `<div class="row small muted" style="gap:10px"><span class="grow">Music keeps playing when you leave this page or switch the screen off.</span><button class="btn ghost sm" data-act="npOpen">Open in NewPipe (no ads)</button></div>` : `<span class="small muted">Music keeps playing when you leave this page or switch the screen off.</span>`}
     </div>
     <div class="card" style="overflow:hidden">
       <div class="tabs" style="justify-content:space-between">${[['search', 'Search'], ['queue', 'Up next'], ['lib', 'Library']].map(([k, l]) => `<button class="${M.tab === k ? 'on' : ''}" data-act="mtab" data-tab="${k}" style="flex:1">${l}</button>`).join('')}</div>
@@ -1046,6 +1152,32 @@ const ACT = {
   mnext: () => nextTrack(),
   mprev: () => prevTrack(),
   mtab: (d) => { M.tab = d.tab; render(); },
+  trackPlay: (d) => {
+    const t = trackFrom(d.src, +d.i); if (!t) return;
+    if (d.src === 'queue') { playTrack(+d.i); return; }
+    queueAdd(slim(t), true);
+  },
+  trackMenu: (d) => trackMenu(trackFrom(d.src, +d.i)),
+  trackMenuCur: () => trackMenu(curTrack()),
+  likeTrack: (d) => { toggleLike(trackFrom(d.src, +d.i)); render(); },
+  menuPlay: () => { const t = M.menuTrack; closeModal(); if (t) queueAdd(slim(t), true); },
+  menuQueue: () => { const t = M.menuTrack; closeModal(); if (t) queueAdd(slim(t), false); },
+  menuLike: () => { toggleLike(M.menuTrack); trackMenu(M.menuTrack); if (state.page === 'music') render(); },
+  menuAddPl: (d) => { addToPlaylist(d.id, M.menuTrack); trackMenu(M.menuTrack); },
+  libView: (d) => { M.libView = d.v; M.openPl = null; M.openArtist = null; render(); },
+  plOpen: (d) => { M.openPl = d.id; render(); },
+  plBack: () => { M.openPl = null; render(); },
+  plDel: (d) => { if (!confirmTwice('pl' + d.id, 'Tap again to delete this playlist')) return; S.set('playlists', playlists().filter((p) => p.id !== d.id)); M.openPl = null; render(); },
+  plRemove: (d) => { const pls = playlists(); const p = pls.find((x) => x.id === d.id); if (p) { p.tracks.splice(+d.i, 1); S.set('playlists', pls); } render(); },
+  artistOpen: (d) => { M.openArtist = d.name; render(); },
+  artistBack: () => { M.openArtist = null; render(); },
+  playList: (d) => {
+    let list = [];
+    if (d.src === 'lib') list = M.lib;
+    else if (d.src === 'artist') list = artistGroups()[M.openArtist] || [];
+    else if (d.src.startsWith('pl:')) { const p = playlists().find((x) => x.id === d.src.slice(3)); list = p ? p.tracks : []; }
+    playListOf(list, d.shuffle === '1');
+  },
   ytPlay: (d) => { const t = M.results[+d.i]; if (npOn()) { openNewPipe(t); return; } queueAdd(t, true); },
   ytQueue: (d) => queueAdd(M.results[+d.i], false),
   qPlay: (d) => playTrack(+d.i),
@@ -1055,11 +1187,7 @@ const ACT = {
     S.set('queue', M.queue); S.set('qidx', M.idx); render();
   },
   qClear: () => { M.queue = []; M.idx = 0; if (M.player && M.ready) M.player.stopVideo(); M.playing = false; S.set('queue', []); S.set('qidx', 0); render(); },
-  like: () => {
-    const t = curTrack(); if (!t) return;
-    if (M.lib.some((x) => x.id === t.id)) M.lib = M.lib.filter((x) => x.id !== t.id); else { M.lib.unshift(t); toast('Kept in your library'); }
-    S.set('lib', M.lib); render();
-  },
+  like: () => { toggleLike(curTrack()); render(); },
   libPlay: (d) => { const t = M.lib[+d.i]; if (npOn()) { openNewPipe(t); return; } queueAdd(t, true); },
   npOpen: () => openNewPipe(curTrack()),
   npToggle: () => { setCfg({ npDefault: !C('npDefault', true) }); render(); },
@@ -1130,6 +1258,8 @@ const FORMS = {
     ytSearch(q);
   },
   appSearch: () => {},
+  newPlaylist: (f) => { const n = f.name.value.trim(); if (!n) return; const pls = playlists(); pls.push({ id: uid(), name: n, tracks: [] }); S.set('playlists', pls); render(); },
+  menuNewPl: (f) => { const n = f.name.value.trim(); if (!n) return; const pls = playlists(); const p = { id: uid(), name: n, tracks: [] }; pls.push(p); S.set('playlists', pls); addToPlaylist(p.id, M.menuTrack); trackMenu(M.menuTrack); },
   sale: (f) => {
     const amount = parseFloat(String(f.amount.value).replace(/[£,\s]/g, ''));
     if (!(amount > 0)) { toast('Enter how much you made'); return; }
