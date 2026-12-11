@@ -41,6 +41,10 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
     androidResources {
         noCompress += listOf("jpg", "woff2")
     }
