@@ -143,12 +143,13 @@ function render() {
 let bakedFor = '';
 function bakeGlass(src) {
   // Live backdrop blur is heavy on the M5's GPU. Blur the wallpaper once and paint panels with that copy instead.
-  if (bakedFor === src) return;
-  bakedFor = src;
+  const bkey = src + (isPortrait ? '|p' : '|l');
+  if (bakedFor === bkey) return;
+  bakedFor = bkey;
   const img = new Image();
   img.onload = () => {
     try {
-      const W = 1280, H = 800, c = document.createElement('canvas'); c.width = W / 2; c.height = H / 2;
+      const W = isPortrait ? 800 : 1280, H = isPortrait ? 1280 : 800, c = document.createElement('canvas'); c.width = W / 2; c.height = H / 2;
       const x = c.getContext('2d');
       const k = Math.max(W / img.width, H / img.height);
       const dw = img.width * k / 2, dh = img.height * k / 2;
@@ -156,7 +157,7 @@ function bakeGlass(src) {
       x.drawImage(img, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
       x.filter = 'none';
       c.toBlob((b) => {
-        if (!b || bakedFor !== src) return;
+        if (!b || bakedFor !== bkey) return;
         const url = URL.createObjectURL(b);
         document.documentElement.style.setProperty('--baked', `url(${url})`);
         document.body.classList.add('baked');
@@ -765,7 +766,7 @@ VIEWS.kitchen = () => {
       </div>
       <div class="chips">${CATS.map((c) => `<button class="${K.cat === c ? 'on' : ''}" data-act="mealCat" data-cat="${c}">${c}</button>`).join('')}</div>
       ${K.loading ? '<div class="row muted"><span class="spin"></span> Finding recipes…</div>' : ''}
-      ${list && list.length ? `<div class="grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">${list.map(mealCard).join('')}</div>`
+      ${list && list.length ? `<div class="grid tiles" style="grid-template-columns:repeat(4,minmax(0,1fr))">${list.map(mealCard).join('')}</div>`
         : K.loading ? '' : `<div class="empty">No recipes found. Try another word or category.</div>`}`;
   } else if (K.tab === 'have') {
     const hasKey = !!C('claudeKey', '');
@@ -795,7 +796,7 @@ VIEWS.kitchen = () => {
       </div></div>`;
   } else {
     const saved = S.get('saved', []);
-    body = saved.length ? `<div class="grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">${saved.map((r) => r.img ? mealCard(r) : `<button class="ai-card" data-act="recipe" data-id="${r.id}"><span style="font-size:17px;font-weight:500">${esc(r.name)}</span><span class="small muted">${esc(r.time || '')}</span></button>`).join('')}</div>`
+    body = saved.length ? `<div class="grid tiles" style="grid-template-columns:repeat(4,minmax(0,1fr))">${saved.map((r) => r.img ? mealCard(r) : `<button class="ai-card" data-act="recipe" data-id="${r.id}"><span style="font-size:17px;font-weight:500">${esc(r.name)}</span><span class="small muted">${esc(r.time || '')}</span></button>`).join('')}</div>`
       : `<div class="empty">Tap the heart on any recipe to save it here.</div>`;
   }
   return `<div class="page">
@@ -824,7 +825,7 @@ function mealRow(m) {
 // ---------------- Games
 VIEWS.games = () => `<div class="page">
   <div class="page-h"><h2>Games</h2><span class="chip">${ic('pad', 18)} <span data-ctrl>${esc(controllerText())}</span></span></div>
-  <div class="grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+  <div class="grid tiles" style="grid-template-columns:repeat(3,minmax(0,1fr))">
     ${games().map((g) => `<div class="game ${g.type === 'app' ? 'app-icon-tile' : ''}">
       <button data-act="play" data-id="${g.id}" data-long="editGame" style="position:absolute;inset:0;width:100%" aria-label="Play ${esc(g.name)}">
         ${g.type === 'app' ? `<img class="ic" src="/icon/${esc(g.pkg)}" alt="">` : `<img class="fill" src="${esc(gameArt(g))}" alt="">`}<div class="scrim"></div></button>
@@ -891,7 +892,7 @@ VIEWS.music = () => {
           <div class="stack" style="gap:2px">${list.map((r) => row(r, M.lib.indexOf(r), 'lib')).join('')}</div>`;
       } else {
         const names = Object.keys(groups).sort((a, b) => a.localeCompare(b));
-        inner = names.length ? `<div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">${names.map((n) => `<button class="ai-card" style="padding:10px;gap:6px" data-act="artistOpen" data-name="${esc(n)}">
+        inner = names.length ? `<div class="grid tiles" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">${names.map((n) => `<button class="ai-card" style="padding:10px;gap:6px" data-act="artistOpen" data-name="${esc(n)}">
             <img src="${esc(thumbOf(groups[n][0]))}" alt="" style="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px">
             <span class="ellipsis" style="font-weight:500">${esc(n)}</span><span class="tiny muted">${groups[n].length} song${groups[n].length === 1 ? '' : 's'}</span></button>`).join('')}</div>`
           : `<div class="empty">Songs you like are sorted into artists here automatically.</div>`;
@@ -1464,6 +1465,42 @@ $('#overlay').addEventListener('click', (e) => { if (e.target.id === 'overlay' &
 $('#view').addEventListener('scroll', () => placePlayer(), { passive: true });
 window.addEventListener('resize', () => placePlayer());
 
+// Swipe up/down on the panel to move through the sections (like turning pages).
+const ORDER = PAGES.map((p) => p[0]).concat(['settings']);
+let sw = null;
+function swipeTo(dir) {
+  const i = ORDER.indexOf(state.page);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= ORDER.length) return;
+  state.history.push(state.page);
+  state.page = ORDER[j];
+  $('#view').scrollTop = 0;
+  render();
+  const inner = $('#view').firstElementChild;
+  if (inner) { inner.classList.remove('page-in'); inner.classList.add(dir > 0 ? 'swipe-up' : 'swipe-down'); }
+}
+$('#panel').addEventListener('touchstart', (e) => {
+  if (modalOpen() || e.touches.length !== 1) { sw = null; return; }
+  const t = e.target;
+  if (t.closest('input,textarea,select,.progress,[data-noswipe]')) { sw = null; return; }
+  // a scrollable inner list (like the music library) scrolls instead of changing page
+  let inner = t.closest('#view *');
+  let scroller = null;
+  while (inner && inner.id !== 'view') { const cs = getComputedStyle(inner); if (/(auto|scroll)/.test(cs.overflowY) && inner.scrollHeight > inner.clientHeight + 2) { scroller = inner; break; } inner = inner.parentElement; }
+  const v = $('#view');
+  sw = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), top: v.scrollTop <= 2, bottom: v.scrollTop + v.clientHeight >= v.scrollHeight - 2,
+    sTop: scroller ? scroller.scrollTop <= 2 : true, sBottom: scroller ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2 : true };
+}, { passive: true });
+$('#panel').addEventListener('touchend', (e) => {
+  if (!sw) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - sw.x, dy = t.clientY - sw.y, ms = Date.now() - sw.t;
+  const s0 = sw; sw = null;
+  if (ms > 700 || Math.abs(dy) < 90 || Math.abs(dx) > Math.abs(dy) * 0.6) return;
+  if (dy < 0 && s0.bottom && s0.sBottom) { longFired = true; setTimeout(() => { longFired = false; }, 50); swipeTo(1); }
+  else if (dy > 0 && s0.top && s0.sTop) { longFired = true; setTimeout(() => { longFired = false; }, 50); swipeTo(-1); }
+}, { passive: true });
+
 // D-pad / keyboard navigation (works with Bluetooth controllers)
 document.addEventListener('keydown', (e) => {
   const dirs = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
@@ -1505,12 +1542,28 @@ window.hubResume = () => {
 };
 
 // ================================================================= start
-function fitScreen() {
-  // The layout is designed at 1280×800. If the WebView ignores the viewport width, scale it ourselves.
+let isPortrait = null;
+function applyOrientation(force) {
+  // Landscape is laid out 1280 wide, portrait 800 wide; the WebView scales either to fill the screen.
+  const portrait = window.innerHeight > window.innerWidth;
+  const target = portrait ? 800 : 1280;
+  const meta = document.querySelector('meta[name="viewport"]');
+  const want = `width=${target}, user-scalable=no`;
+  if (meta && meta.getAttribute('content') !== want) meta.setAttribute('content', want);
   const w = window.innerWidth;
-  if (w && Math.abs(w - 1280) > 40) document.documentElement.style.zoom = (w / 1280).toFixed(4);
+  document.documentElement.style.zoom = (w && Math.abs(w - target) > 40) ? (w / target).toFixed(4) : '';
+  if (portrait === isPortrait && !force) return;
+  isPortrait = portrait;
+  document.body.classList.toggle('portrait', portrait);
+  document.documentElement.style.setProperty('--vw', target + 'px');
+  document.documentElement.style.setProperty('--vh', (portrait ? 1280 : 800) + 'px');
+  bakedFor = ''; applyLook();
+  if (typeof render === 'function' && $('#view').innerHTML) render();
 }
-fitScreen();
+let orientTimer = null;
+window.addEventListener('resize', () => { clearTimeout(orientTimer); orientTimer = setTimeout(() => applyOrientation(false), 120); });
+window.addEventListener('orientationchange', () => setTimeout(() => applyOrientation(false), 300));
+applyOrientation(true);
 function homePrompt() {
   if (!isNative || S.get('homePromptDone', false)) return;
   let ok = false; try { ok = N.isDefaultHome(); } catch (e) {}
